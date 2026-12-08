@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 FETCH_ERROR = "fetch_error"
+UNKNOWN_TO_GOOGLE = "unknown_to_google"  # inspected: Google has no record of the URL. A discovery gap, not a fetch failure
 BLOCKED = "blocked"
 DUPLICATE_RISK = "duplicate_risk"
 THIN = "thin"
@@ -12,12 +13,16 @@ DISCOVERED_NOT_INDEXED = "discovered_not_indexed"
 INDEXED = "indexed"
 UNKNOWN = "unknown"  # never inspected and never fetched: nothing to say yet
 
-ISSUES = (FETCH_ERROR, BLOCKED, DUPLICATE_RISK, THIN, CRAWLED_NOT_INDEXED, DISCOVERED_NOT_INDEXED, INDEXED, UNKNOWN)
+ISSUES = (FETCH_ERROR, UNKNOWN_TO_GOOGLE, BLOCKED, DUPLICATE_RISK, THIN, CRAWLED_NOT_INDEXED, DISCOVERED_NOT_INDEXED, INDEXED, UNKNOWN)
 
 DEFAULT_THIN_WORDS = 300
 
 CRAWLED_STATE = "crawled - currently not indexed"
 DISCOVERED_STATE = "discovered - currently not indexed"
+UNKNOWN_STATE = "url is unknown to google"
+
+# Names older callers or docs may use, accepted wherever an `issue` filter is.
+ISSUE_ALIASES = {"discovery_gap": UNKNOWN_TO_GOOGLE}
 
 
 @dataclass
@@ -69,7 +74,10 @@ def classify(fact: UrlFacts, duplicates: set[str], thin_words: int = DEFAULT_THI
         return UNKNOWN
 
     page_fetch = (fact.page_fetch_state or "").upper()
-    inspection_fetch_failed = fact.inspected and page_fetch not in {"", "SUCCESSFUL"}
+    # PAGE_FETCH_STATE_UNSPECIFIED is what Search Console returns for a URL Google has never crawled: no fetch
+    # happened, so it is not a failed fetch. (It was previously counted as one, which labelled discovery gaps
+    # as fetch errors.) Real failures are NOT_FOUND, SOFT_404, ACCESS_DENIED, SERVER_ERROR, and so on.
+    inspection_fetch_failed = fact.inspected and page_fetch not in {"", "SUCCESSFUL", "PAGE_FETCH_STATE_UNSPECIFIED"}
     if fact.fetch_error or (fact.http_status is not None and fact.http_status != 200) or inspection_fetch_failed:
         return FETCH_ERROR
 
@@ -94,6 +102,9 @@ def classify(fact: UrlFacts, duplicates: set[str], thin_words: int = DEFAULT_THI
         return CRAWLED_NOT_INDEXED
     if state == DISCOVERED_STATE:
         return DISCOVERED_NOT_INDEXED
+
+    if fact.inspected and state == UNKNOWN_STATE:
+        return UNKNOWN_TO_GOOGLE
 
     if fact.inspected:
         # Only a PASS verdict means Google indexed it; any other answer (e.g. "URL is unknown to Google") does not.

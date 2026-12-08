@@ -13,6 +13,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app import traffic_quality
+from app.reports import agent as reports_agent
 from app.core import mcp_tokens
 from app.core import scope as scope_vars
 from app.core.config import settings
@@ -51,6 +53,10 @@ async def _log(caller: Caller, tool: str, args: dict, status: str) -> None:
             await db.commit()
     except Exception:  # noqa: BLE001 -- failing to log must not break or leak into the tool result
         logger.exception("could not record MCP call")
+
+
+async def _async(value: dict) -> dict:
+    return value
 
 
 async def _call(tool: str, scope: str, args: dict, work: Callable[..., Awaitable]) -> dict:
@@ -93,9 +99,23 @@ async def list_projects() -> dict:
 
 
 @mcp.tool()
-async def get_traffic(project: str, days: int = 28) -> dict:
-    """Search Console and GA4 totals plus daily rows for the last `days` days (1-365) of collected data."""
-    return await _call("get_traffic", "read", {"project": project, "days": days}, lambda db: svc.get_traffic(db, project, days))
+async def get_traffic(project: str, days: int = 28, surface: str = "web") -> dict:
+    """Search Console and GA4 totals plus daily rows for the last `days` days (1-365) of collected data. `surface` is
+    web (default), discover, or news (Google News); a surface with no data returns an explicit empty result."""
+    return await _call("get_traffic", "read", {"project": project, "days": days, "surface": surface}, lambda db: svc.get_traffic(db, project, days, surface))
+
+
+@mcp.tool()
+async def get_traffic_channels(project: str, days: int = 28) -> dict:
+    """GA4 sessions per channel group (engagement rate, duration, share), top source/medium and a daily series per channel."""
+    return await _call("get_traffic_channels", "read", {"project": project, "days": days}, lambda db: traffic_quality.get_traffic_channels(db, project, days))
+
+
+@mcp.tool()
+async def get_traffic_quality(project: str, days: int = 28) -> dict:
+    """GA4 engagement by country and landing page, plus `suspected_bot_share` (a heuristic with documented thresholds,
+    not proof) and the country/channel combinations with the most low-engagement sessions."""
+    return await _call("get_traffic_quality", "read", {"project": project, "days": days}, lambda db: traffic_quality.get_traffic_quality(db, project, days))
 
 
 @mcp.tool()
@@ -148,6 +168,27 @@ async def get_keyword_run_status(project: str) -> dict:
     return await _call("get_keyword_run_status", "read", {"project": project}, lambda db: svc.recent_runs(db, project))
 
 
+@mcp.tool()
+async def list_reports() -> dict:
+    """The dated reports available through get_report and compare_report, with where each one's history comes from."""
+    return await _call("list_reports", "read", {}, lambda db: _async(reports_agent.list_reports()))
+
+
+@mcp.tool()
+async def get_report(project: str, report: str, as_of: str | None = None, days: int = 28, granularity: str = "total", weeks: int = 26, limit: int = 500) -> dict:
+    """A dated report for one project as it stood on `as_of` (YYYY-MM-DD, UTC; default today). Use `indexing` or
+    `non-indexed` to find when a drop started; others: urls, rankings, striking-distance, cannibalisation, traffic,
+    alerts, keywords, digest (see list_reports). meta.basis is current, stored or reconstructed; a date before
+    history returns an explicit note, never zeros."""
+    return await _call("get_report", "read", {"project": project, "report": report, "as_of": as_of, "days": days, "granularity": granularity, "weeks": weeks, "limit": limit}, lambda db: reports_agent.get_report(db, project, report, as_of, days, granularity, weeks, limit))
+
+
+@mcp.tool()
+async def compare_report(project: str, report: str, a: str, b: str, changed_only: bool = False, days: int = 28, granularity: str = "total", limit: int = 500) -> dict:
+    """The same dated report at two dates (YYYY-MM-DD), matched row by row: new, gone, changed, same, with _delta columns."""
+    return await _call("compare_report", "read", {"project": project, "report": report, "a": a, "b": b, "changed_only": changed_only, "days": days, "granularity": granularity, "limit": limit}, lambda db: reports_agent.compare_report(db, project, report, a, b, changed_only, days, granularity, limit))
+
+
 # ------------------------------------------------------------------ write tools (write scope only)
 
 
@@ -166,6 +207,16 @@ async def refresh_rankings(project: str) -> dict:
     caller = current_caller.get()
     label = caller.label if caller else "unknown"
     return await _call("refresh_rankings", "write", {"project": project}, lambda db: svc.refresh_rankings(db, project, label))
+
+
+@mcp.tool()
+async def submit_sitemap(project: str, path: str | None = None) -> dict:
+    """Queue a Search Console sitemap submit (default: the main sitemap index; `path` must be listed by
+    get_sitemap_status). One per project per 24 hours; write scope only. This is not "request indexing": Google offers
+    no API for that. Poll get_sitemap_status for last_submitted and last_submit."""
+    caller = current_caller.get()
+    label = caller.label if caller else "unknown"
+    return await _call("submit_sitemap", "write", {"project": project, "path": path}, lambda db: svc.submit_sitemap(db, project, path, label))
 
 
 @mcp.tool()

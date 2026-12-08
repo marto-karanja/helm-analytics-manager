@@ -21,6 +21,9 @@ TOP_QUERIES = 3
 MAX_QUERIES_FOR_ONE_PAGE = 50
 
 
+STALE_AFTER_DAYS = 14  # newest week of rankings ended more than this long ago: the site has had no recent impressions
+
+
 def normalise_url(url: str) -> str:
     """Join key between Search Console page URLs and sitemap URLs: scheme, www, query string, fragment and
     trailing slash are ignored."""
@@ -171,7 +174,18 @@ async def page_rankings(
         statuses, _ = await service.status_as_of(db, project.id, thin, service.end_of_day(as_of))
     indexing = {normalise_url(r["url"]): r for r in statuses}
     result = build_rankings(current, prior, indexing, min_impressions, limit, url)
+    reference = as_of or date.today()
+    data_through = latest + timedelta(days=6)
+    has_recent = (reference - data_through).days <= STALE_AFTER_DAYS
+    freshness = {"data_through": data_through, "window_has_recent_data": has_recent}
+    if not has_recent:
+        freshness["freshness_note"] = (
+            f"The newest ranking data is for the week starting {latest}. If last_refreshed_at is recent, Helm did refresh: "
+            "Search Console simply recorded no impressions for this site since then ('no impressions', not 'stale data'). "
+            "Compare get_traffic for daily impressions."
+        )
     return {
+        **freshness,
         "project": project.slug,
         "as_of": as_of,
         "window": {"weeks": weeks, "first_week_start": first, "latest_week_start": latest},

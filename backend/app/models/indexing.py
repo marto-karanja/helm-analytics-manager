@@ -312,3 +312,59 @@ class InspectRequest(Base):
     requested_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SitemapSubmitRequest(Base):
+    """A queued "submit this sitemap to Search Console". It needs the read/write webmasters scope, which only the
+    collector holds, so the web container and MCP server queue it and the collector makes the call."""
+
+    __tablename__ = "sitemap_submit_requests"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    path: Mapped[str] = mapped_column(Text)
+    requested_at: Mapped[datetime] = _now()
+    requested_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")  # pending | submitted | failed
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Ga4Breakdown(Base):
+    """Daily GA4 sessions split by a dimension. `kind` is channel | source_medium | country_channel |
+    landing_channel; `key` is the dimension value (channel group, source / medium, country, landing page) and
+    `channel` the sessionDefaultChannelGroup for the kinds that carry one. Written by the collector, read by web."""
+
+    __tablename__ = "ga4_breakdown"
+    __table_args__ = (
+        UniqueConstraint("project_id", "kind", "metric_date", "key", "channel", name="uq_ga4_breakdown_row"),
+        Index("ix_ga4_breakdown_project_kind_date", "project_id", "kind", "metric_date"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    kind: Mapped[str] = mapped_column(String(30))
+    metric_date: Mapped[date] = mapped_column(Date)
+    key: Mapped[str] = mapped_column(Text)
+    channel: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    sessions: Mapped[int] = mapped_column(Integer, default=0)
+    engaged_sessions: Mapped[int] = mapped_column(Integer, default=0)
+    duration_seconds: Mapped[float] = mapped_column(Float, default=0.0)  # averageSessionDuration x sessions
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TrafficSurfaceDaily(Base):
+    """Search Console daily totals for the Discover and Google News surfaces (web stays in traffic_daily)."""
+
+    __tablename__ = "traffic_surface_daily"
+    __table_args__ = (UniqueConstraint("project_id", "surface", "metric_date", name="uq_traffic_surface_daily"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    project_id: Mapped[uuid.UUID] = _project_fk()
+    surface: Mapped[str] = mapped_column(String(20))  # discover | news
+    metric_date: Mapped[date] = mapped_column(Date)
+    clicks: Mapped[int] = mapped_column(Integer, default=0)
+    impressions: Mapped[int] = mapped_column(Integer, default=0)
+    ctr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    avg_position: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

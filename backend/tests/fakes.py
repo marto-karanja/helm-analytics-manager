@@ -21,10 +21,16 @@ class FakeSession:
         self.respond = respond or (lambda url, body: FakeResponse())
         self.calls: list[dict] = []
         self.get_responses: dict[str, "FakeResponse"] = {}
+        self.put_response = FakeResponse()
+        self.put_response.text = ""
 
     def post(self, url: str, json: dict | None = None, **kwargs) -> FakeResponse:
         self.calls.append({"url": url, "json": json, "kwargs": kwargs})
         return self.respond(url, json)
+
+    def put(self, url: str, **kwargs) -> FakeResponse:
+        self.calls.append({"url": url, "json": None, "kwargs": kwargs, "method": "PUT"})
+        return self.put_response
 
     def get(self, url: str, **kwargs) -> FakeResponse:
         self.calls.append({"url": url, "json": None, "kwargs": kwargs, "method": "GET"})

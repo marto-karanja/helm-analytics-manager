@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_settings import effective_budget, get_setting
 from app.indexing.jobs import inspections_today
-from app.models.indexing import InspectRequest, RollupRequest, SitemapUrl
+from app.models.indexing import InspectRequest, RollupRequest, SitemapStatus, SitemapSubmitRequest, SitemapUrl
 from app.models.project import Project
 
 
@@ -54,6 +54,62 @@ async def queue_inspection(session: AsyncSession, project: Project, url: str, re
     session.add(request)
     await session.commit()
     return {"queued": True, "id": request.id, "budget": {**state, "remaining": state["remaining"] - 1}}
+
+
+SUBMIT_HOURS_BETWEEN = 24
+PREFERRED_SITEMAP_NAMES = ("sitemap_index.xml", "sitemap.xml")
+
+
+def default_sitemap(paths: list[str]) -> str | None:
+    """The project's main sitemap index: a conventional index name if listed, else the shortest listed URL."""
+    for name in PREFERRED_SITEMAP_NAMES:
+        for p in sorted(paths):
+            if p.rstrip("/").endswith("/" + name):
+                return p
+    return min(paths, key=lambda p: (len(p), p)) if paths else None
+
+
+async def queue_sitemap_submit(
+    session: AsyncSession, project: Project, path: str | None, requested_by: str, now: datetime | None = None
+) -> dict:
+    """Queues a sitemaps.submit for the collector (it alone holds the read/write Search Console scope).
+    Refusals: 409 no Search Console property or a request already pending, 400 a path Search Console does not list
+    for this project, 429 a successful or pending submit within the last 24 hours. A failed submit does not count,
+    so the owner can retry straight after fixing the property permission."""
+    now = now or datetime.now(timezone.utc)
+    if not project.gsc_site_url:
+        raise QueueError(409, "This project has no Search Console property")
+    listed = [s for (s,) in (await session.execute(select(SitemapStatus.path).where(SitemapStatus.project_id == project.id))).all()]
+    if path is None:
+        path = default_sitemap(listed)
+        if path is None:
+            raise QueueError(400, "No sitemap is listed for this project yet (GET /sitemaps is empty); wait for the daily sitemap walk or pass a path.")
+    elif path not in listed:
+        raise QueueError(400, f"{path!r} is not one of this project's sitemaps. Use one of: {', '.join(sorted(listed)) or '(none listed yet)'}")
+    pending = (
+        await session.execute(select(SitemapSubmitRequest.id).where(SitemapSubmitRequest.project_id == project.id, SitemapSubmitRequest.done_at.is_(None)))
+    ).first()
+    if pending is not None:
+        raise QueueError(409, "A sitemap submit for this project is already queued")
+    last = (
+        await session.execute(
+            select(func.max(SitemapSubmitRequest.requested_at)).where(
+                SitemapSubmitRequest.project_id == project.id, SitemapSubmitRequest.status != "failed"
+            )
+        )
+    ).scalar_one()
+    if last is not None and now - last < timedelta(hours=SUBMIT_HOURS_BETWEEN):
+        wait = SUBMIT_HOURS_BETWEEN - int((now - last).total_seconds() // 3600)
+        raise QueueError(429, f"A sitemap was submitted for this project within the last {SUBMIT_HOURS_BETWEEN} hours; try again in about {wait} hours")
+    request = SitemapSubmitRequest(project_id=project.id, path=path, requested_by=requested_by)
+    session.add(request)
+    await session.commit()
+    return {
+        "queued": True,
+        "id": request.id,
+        "path": path,
+        "note": "The collector submits queued sitemaps within about a minute. GET /sitemaps then shows an updated last_submitted; if Google refuses, `last_submit` there shows status failed with the reason.",
+    }
 
 
 MIN_MINUTES_BETWEEN_REFRESHES = 30

@@ -11,7 +11,9 @@ from app.collector import alerts as alert_rules
 from app.collector.ga4 import fetch_ga4_daily
 from app.collector.gsc import fetch_gsc_daily
 from app.collector.store import upsert_traffic_daily
-from app.collector.summary import GSC_LAG_DAYS, WINDOW_DAYS, compute_summary
+from app import traffic_quality
+from app.collector.ga4_breakdown import pull_extras
+from app.collector.summary import DROP_LOOKBACK_DAYS, GSC_LAG_DAYS, WINDOW_DAYS, compute_summary
 from app.core.app_settings import get_setting
 from app.core.config import settings
 from app.db.session import async_session_maker
@@ -22,6 +24,7 @@ logger = logging.getLogger("helm.collector")
 
 REFRESH_DAYS = 35  # re-pull a month so provisional Search Console days get their final values
 MAX_STORED_ERROR_CHARS = 300
+BREAKDOWN_MAX_DAYS = 90  # GA4 channel/country/landing rows: a deep backfill would store far more than reports use
 
 
 def _error_text(exc: Exception) -> str:
@@ -29,7 +32,8 @@ def _error_text(exc: Exception) -> str:
 
 
 async def _load_summary(db: AsyncSession, project_id, today: date) -> dict:
-    earliest = today - timedelta(days=GSC_LAG_DAYS + 2 * WINDOW_DAYS)
+    # far enough back for the impressions-collapse baseline (120 days before the last 7)
+    earliest = today - timedelta(days=GSC_LAG_DAYS + WINDOW_DAYS + DROP_LOOKBACK_DAYS)
     result = await db.execute(
         select(TrafficDaily).where(TrafficDaily.project_id == project_id, TrafficDaily.metric_date >= earliest)
     )
@@ -82,12 +86,18 @@ async def _collect_project(
             logger.warning("GA4 pull failed for %s: %s", project.slug, _error_text(exc))
             errors.append(f"GA4: {_error_text(exc)}")
 
+    # GA4 channel/quality breakdowns and Discover/News totals. Failures are notes, not a failed pull.
+    extras = await pull_extras(db, project, http_session, today, min(days, BREAKDOWN_MAX_DAYS))
+
     # Summarised from stored rows even after a failure, so the UI keeps showing the last known trend
     # next to the "pull failed" alert instead of going blank.
     summary = await _load_summary(db, project.id, today)
+    if any(e.startswith("GSC:") for e in errors):
+        summary["impressions_drop"] = None  # a failed pull leaves false zero days; say nothing rather than raise a false alarm
+    quality = await traffic_quality.alert_summary(db, project, today)
     # A failed pull already explains missing rows, so it is reported once, as "pull failed", not also as "no data".
     expect_data = project.slug not in await get_setting(db, "expected_no_data") and not errors
-    alerts = alert_rules.evaluate(summary, expect_data) + [alert_rules.pull_failed_alert(e) for e in errors]
+    alerts = alert_rules.evaluate(summary, expect_data, quality) + [alert_rules.pull_failed_alert(e) for e in errors]
     db.add(
         TrafficSnapshot(
             project_id=project.id,
@@ -105,7 +115,7 @@ async def _collect_project(
     except Exception:  # noqa: BLE001 -- alert bookkeeping must never fail the collection itself
         await db.rollback()
         logger.exception("Alert event processing failed for %s", project.slug)
-    return {"status": "error" if errors else "ok", "rows": rows_upserted, "days": days, "errors": errors}
+    return {"status": "error" if errors else "ok", "rows": rows_upserted, "days": days, "errors": errors, "extra_rows": extras["rows"], "notes": extras["notes"]}
 
 
 async def _record_run(

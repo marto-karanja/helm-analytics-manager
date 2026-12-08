@@ -10,20 +10,26 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query, status
+from fastapi import APIRouter, Body, Header, HTTPException, Query, status
 
+from app import traffic_quality
 from app.core import mcp_tokens
 from app.core import scope as scope_vars
 from app.db.session import async_session_maker
 from app.indexing import manual
 from app.keywords import export as export_mod
 from app.mcp_server import service as svc
+from app.reports import agent as reports_agent
 from app.models.indexing import McpCall, McpToken
 
 logger = logging.getLogger("helm.api.v1")
 router = APIRouter(prefix="/v1", tags=["v1 (tokens)"])
 limiter = mcp_tokens.RateLimiter()
 caller_label: ContextVar[str] = ContextVar("helm_rest_label", default="unknown")
+
+
+async def _async(value: Any) -> Any:
+    return value
 
 
 async def _authenticate(authorization: str | None) -> McpToken:
@@ -83,9 +89,30 @@ async def projects(authorization: str | None = Header(None)) -> dict:
 
 
 @router.get("/projects/{slug}/traffic")
-async def traffic(slug: str, days: int = Query(28, ge=1, le=svc.MAX_TRAFFIC_DAYS), authorization: str | None = Header(None)) -> dict:
-    """Search Console and GA4 totals plus daily rows for the last `days` days of collected data."""
-    return await _call(authorization, "traffic", {"slug": slug, "days": days}, lambda db: svc.get_traffic(db, slug, days))
+async def traffic(
+    slug: str,
+    days: int = Query(28, ge=1, le=svc.MAX_TRAFFIC_DAYS),
+    surface: str = Query("web", pattern="^(web|discover|news)$"),
+    authorization: str | None = Header(None),
+) -> dict:
+    """Search Console and GA4 totals plus daily rows for the last `days` days of collected data. `surface` is web
+    (default, with GA4 sessions), discover, or news (news.google.com and the Google News app); a surface with no
+    data returns an explicit empty result with a note, never zeros."""
+    return await _call(authorization, "traffic", {"slug": slug, "days": days, "surface": surface}, lambda db: svc.get_traffic(db, slug, days, surface))
+
+
+@router.get("/projects/{slug}/traffic/channels")
+async def traffic_channels(slug: str, days: int = Query(28, ge=1, le=traffic_quality.MAX_DAYS), authorization: str | None = Header(None)) -> dict:
+    """GA4 sessions per channel group (with engagement and duration), top source/medium, and a daily series per
+    channel. 400 with a reason when the property has no stored channel data."""
+    return await _call(authorization, "traffic_channels", {"slug": slug, "days": days}, lambda db: traffic_quality.get_traffic_channels(db, slug, days))
+
+
+@router.get("/projects/{slug}/traffic/quality")
+async def traffic_quality_report(slug: str, days: int = Query(28, ge=1, le=traffic_quality.MAX_DAYS), authorization: str | None = Header(None)) -> dict:
+    """GA4 engagement by country and landing page, the documented-threshold `suspected_bot_share` heuristic, and the
+    country/channel combinations with the most low-engagement sessions."""
+    return await _call(authorization, "traffic_quality", {"slug": slug, "days": days}, lambda db: traffic_quality.get_traffic_quality(db, slug, days))
 
 
 @router.get("/projects/{slug}/indexing")
@@ -161,6 +188,63 @@ async def keyword_runs(slug: str, authorization: str | None = Header(None)) -> d
 async def sitemaps(slug: str, authorization: str | None = Header(None)) -> dict:
     """Search Console's view of each submitted sitemap."""
     return await _call(authorization, "sitemaps", {"slug": slug}, lambda db: svc.get_sitemap_status(db, slug))
+
+
+@router.post("/projects/{slug}/sitemaps/submit", status_code=status.HTTP_202_ACCEPTED)
+async def submit_sitemap(slug: str, body: dict | None = Body(None), authorization: str | None = Header(None)) -> dict:
+    """Queue a Search Console sitemaps.submit (write-scope token). Optional body {"path": "<sitemap url>"}, which must
+    be listed by GET /sitemaps; the default is the main sitemap index. 409 if one is pending or the project has no
+    Search Console property, 429 within 24 hours of a submit, 400 for an unlisted path. Google has no API to request
+    indexing of single URLs; this is the only submit Helm can make."""
+    path = (body or {}).get("path")
+    if path is not None and not isinstance(path, str):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "path must be a string")
+
+    async def work(db):
+        project = await svc.find_project(db, slug)
+        return await manual.queue_sitemap_submit(db, project, path, f"rest:{caller_label.get()}")
+
+    return await _call(authorization, "submit_sitemap", {"slug": slug, "path": path}, work, write=True)
+
+
+@router.get("/reports")
+async def report_catalog(authorization: str | None = Header(None)) -> dict:
+    """The dated reports, how each is compared, and where its history comes from."""
+    return await _call(authorization, "report_catalog", {}, lambda db: _async(reports_agent.list_reports()))
+
+
+@router.get("/projects/{slug}/reports/{name}")
+async def project_report(
+    slug: str,
+    name: str,
+    as_of: str | None = Query(None, description="UTC date (YYYY-MM-DD), inclusive; default today"),
+    days: int = Query(28, ge=1, le=3660, description="traffic: period length ending on the date"),
+    granularity: str = Query("total", description="traffic: total, day, week or month"),
+    weeks: int = Query(26, ge=1, le=520, description="digest: weeks to list"),
+    limit: int = Query(reports_agent.DEFAULT_ROW_LIMIT, ge=1, le=reports_agent.MAX_ROW_LIMIT),
+    authorization: str | None = Header(None),
+) -> dict:
+    """The report as it stood on `as_of`: e.g. `indexing` or `non-indexed` to see when a drop started. meta.basis says
+    current, stored or reconstructed; a date before history gives an explicit note, never a table of zeros."""
+    args = {"slug": slug, "name": name, "as_of": as_of, "days": days, "granularity": granularity, "weeks": weeks, "limit": limit}
+    return await _call(authorization, "report", args, lambda db: reports_agent.get_report(db, slug, name, as_of, days, granularity, weeks, limit))
+
+
+@router.get("/projects/{slug}/reports/{name}/compare")
+async def project_report_compare(
+    slug: str,
+    name: str,
+    a: str = Query(..., description="First UTC date"),
+    b: str = Query(..., description="Second UTC date"),
+    changed_only: bool = False,
+    days: int = Query(28, ge=1, le=3660),
+    granularity: str = "total",
+    limit: int = Query(reports_agent.DEFAULT_ROW_LIMIT, ge=1, le=reports_agent.MAX_ROW_LIMIT),
+    authorization: str | None = Header(None),
+) -> dict:
+    """The same report at two dates, matched row by row: new, gone, changed or same, with `_delta` columns."""
+    args = {"slug": slug, "name": name, "a": a, "b": b, "changed_only": changed_only, "days": days, "granularity": granularity, "limit": limit}
+    return await _call(authorization, "report_compare", args, lambda db: reports_agent.compare_report(db, slug, name, a, b, changed_only, days, granularity, limit))
 
 
 @router.get("/projects/{slug}/alerts")

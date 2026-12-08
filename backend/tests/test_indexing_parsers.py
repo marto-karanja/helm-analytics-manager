@@ -173,7 +173,12 @@ def _issue(fact, others=(), thin=300):
         (_facts(word_count=120), rules.THIN),
         (_facts(inspected=True, verdict="NEUTRAL", coverage_state="Crawled - currently not indexed"), rules.CRAWLED_NOT_INDEXED),
         (_facts(inspected=True, verdict="NEUTRAL", coverage_state="Discovered - currently not indexed"), rules.DISCOVERED_NOT_INDEXED),
-        (_facts(inspected=True, verdict="NEUTRAL", coverage_state="URL is unknown to Google"), rules.DISCOVERED_NOT_INDEXED),
+        (_facts(inspected=True, verdict="NEUTRAL", coverage_state="URL is unknown to Google"), rules.UNKNOWN_TO_GOOGLE),
+        # What Search Console really returns for a URL it has never crawled: http 200 on our side, and
+        # PAGE_FETCH_STATE_UNSPECIFIED. This used to be labelled fetch_error (the 2026-11-19 futboltrivia audit).
+        (_facts(inspected=True, verdict="NEUTRAL", page_fetch_state="PAGE_FETCH_STATE_UNSPECIFIED", coverage_state="URL is unknown to Google"), rules.UNKNOWN_TO_GOOGLE),
+        (_facts(inspected=True, verdict="NEUTRAL", page_fetch_state="NOT_FOUND", coverage_state="Not found (404)"), rules.FETCH_ERROR),
+        (_facts(inspected=True, verdict="NEUTRAL", page_fetch_state="SERVER_ERROR"), rules.FETCH_ERROR),
         (_facts(inspected=True, verdict="PASS", coverage_state="Submitted and indexed"), rules.INDEXED),
     ],
 )

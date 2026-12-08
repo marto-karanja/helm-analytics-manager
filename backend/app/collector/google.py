@@ -4,7 +4,8 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 SCOPES = [
-    "https://www.googleapis.com/auth/webmasters.readonly",
+    # Read/write: sitemaps.submit needs it. Every other Search Console call Helm makes is a read.
+    "https://www.googleapis.com/auth/webmasters",
     "https://www.googleapis.com/auth/analytics.readonly",
 ]
 

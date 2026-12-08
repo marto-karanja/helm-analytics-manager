@@ -13,6 +13,7 @@ from app.collector.runner import MAX_STORED_ERROR_CHARS, _record_run, run_once
 from app.core.config import settings
 from app.db.session import async_session_maker
 from app.indexing import jobs as indexing_jobs
+from app.indexing.submit import run_sitemap_submit_requests
 from app.keywords.rollup import run_gsc_query_rollup, run_rollup_requests
 from app.models.project import CollectorRun
 
@@ -146,6 +147,12 @@ async def run_pass(backfill_days: int | None, force: bool, only: str | None = No
             await run_rollup_requests(async_session_maker, google_session)
         except Exception:  # noqa: BLE001
             logger.exception("Processing manual ranking refreshes failed")
+
+    if google_session is not None and only is None:
+        try:  # every tick: a queued "submit sitemap" should not wait a day
+            await run_sitemap_submit_requests(async_session_maker, google_session)
+        except Exception:  # noqa: BLE001
+            logger.exception("Processing queued sitemap submits failed")
 
     # Order matters on a first run: the URL list feeds signals, and signals feed inspection priority.
     for kind, work in (

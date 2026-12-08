@@ -17,7 +17,7 @@ from app.keywords import generator
 from app.keywords import llm as llm_mod
 from app.keywords.launch import launch_run
 from app.models.alerts import AlertEvent
-from app.models.indexing import KeywordCandidate, KeywordRun, PageSignal, SitemapStatus, SitemapUrl, UrlInspection
+from app.models.indexing import KeywordCandidate, KeywordRun, PageSignal, SitemapStatus, SitemapSubmitRequest, SitemapUrl, UrlInspection
 from app.models.project import Project, TrafficDaily
 
 MAX_LIST = 200
@@ -61,10 +61,16 @@ async def list_projects(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def get_traffic(db: AsyncSession, slug: str, days: int) -> dict:
+async def get_traffic(db: AsyncSession, slug: str, days: int, surface: str = "web") -> dict:
     project = await find_project(db, slug)
     if not 1 <= days <= MAX_TRAFFIC_DAYS:
         raise McpToolError(f"days must be between 1 and {MAX_TRAFFIC_DAYS}")
+    if surface not in ("web", "discover", "news"):
+        raise McpToolError("surface must be one of: web, discover, news")
+    if surface != "web":
+        from app import traffic_quality  # imported here: traffic_quality itself uses this module
+
+        return await traffic_quality.get_surface_traffic(db, project, surface, days)
     newest = (await db.execute(select(func.max(TrafficDaily.metric_date)).where(TrafficDaily.project_id == project.id))).scalar_one()
     if newest is None:
         return {"project": slug, "days": 0, "totals": None, "daily": [], "note": "no traffic collected yet"}
@@ -78,6 +84,7 @@ async def get_traffic(db: AsyncSession, slug: str, days: int) -> dict:
     return _plain(
         {
             "project": slug,
+            "surface": "web",
             "through": newest,
             "days": len(rows),
             "totals": {
@@ -111,6 +118,7 @@ async def get_indexing_summary(db: AsyncSession, slug: str) -> dict:
 
 async def list_urls(db: AsyncSession, slug: str, issue: str | None, limit: int) -> dict:
     project = await find_project(db, slug)
+    issue = rules.ISSUE_ALIASES.get(issue, issue) if issue else issue
     if issue is not None and issue not in rules.ISSUES:
         raise McpToolError(f"issue must be one of: {', '.join(rules.ISSUES)}")
     limit = max(1, min(limit, MAX_LIST))
@@ -175,6 +183,11 @@ async def list_keyword_candidates(db: AsyncSession, slug: str, status: str | Non
 async def get_sitemap_status(db: AsyncSession, slug: str) -> dict:
     project = await find_project(db, slug)
     rows = (await db.execute(select(SitemapStatus).where(SitemapStatus.project_id == project.id).order_by(SitemapStatus.path))).scalars().all()
+    last = (
+        await db.execute(
+            select(SitemapSubmitRequest).where(SitemapSubmitRequest.project_id == project.id).order_by(SitemapSubmitRequest.requested_at.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
     return _plain(
         {
             "project": slug,
@@ -182,6 +195,10 @@ async def get_sitemap_status(db: AsyncSession, slug: str) -> dict:
                 {"path": s.path, "last_submitted": s.last_submitted, "last_downloaded": s.last_downloaded, "pending": s.is_pending, "errors": s.errors, "warnings": s.warnings, "submitted_urls": s.submitted_urls}
                 for s in rows
             ],
+            # The newest submit made through Helm: pending, submitted, or failed with a readable reason.
+            "last_submit": None
+            if last is None
+            else {"path": last.path, "status": last.status, "requested_at": last.requested_at, "done_at": last.done_at, "error": last.error},
         }
     )
 
@@ -229,6 +246,14 @@ async def refresh_rankings(db: AsyncSession, slug: str, requested_by: str) -> di
     project = await find_project(db, slug)
     try:
         return _plain(await manual.queue_rollup(db, project, f"mcp:{requested_by}"))
+    except manual.QueueError as exc:
+        raise McpToolError(exc.detail) from exc
+
+
+async def submit_sitemap(db: AsyncSession, slug: str, path: str | None, requested_by: str) -> dict:
+    project = await find_project(db, slug)
+    try:
+        return _plain(await manual.queue_sitemap_submit(db, project, path, f"mcp:{requested_by}"))
     except manual.QueueError as exc:
         raise McpToolError(exc.detail) from exc
 

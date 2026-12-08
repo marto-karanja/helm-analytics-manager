@@ -2,6 +2,7 @@
 
 export type IndexIssue =
   | 'fetch_error'
+  | 'unknown_to_google'
   | 'blocked'
   | 'duplicate_risk'
   | 'thin'

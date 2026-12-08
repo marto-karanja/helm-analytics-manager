@@ -9,6 +9,7 @@ export const ISSUE_ORDER: IndexIssue[] = [
   'thin',
   'duplicate_risk',
   'blocked',
+  'unknown_to_google',
   'fetch_error',
   'unknown',
 ]
@@ -20,6 +21,7 @@ export const ISSUE_LABEL: Record<IndexIssue, string> = {
   thin: 'Thin content',
   duplicate_risk: 'Duplicate risk',
   blocked: 'Blocked',
+  unknown_to_google: 'Unknown to Google',
   fetch_error: 'Fetch error',
   unknown: 'Not checked yet',
 }
@@ -30,7 +32,8 @@ export const ISSUE_HINT: Record<IndexIssue, string> = {
   discovered_not_indexed: 'Google knows the URL but has not crawled it yet.',
   thin: 'Below the word-count threshold in Settings.',
   duplicate_risk: 'Same content or the same title as another URL.',
-  blocked: 'noindex, a robots.txt block, or a canonical pointing at another URL.',
+  blocked: 'noindex (meta tag or header), a robots.txt block, or a canonical pointing at another URL.',
+  unknown_to_google: 'Google has no record of the URL yet (a discovery gap, not a fetch problem). Submit the sitemap and add internal links.',
   fetch_error: 'The page returned an error or timed out.',
   unknown: 'Neither fetched nor inspected yet.',
 }
@@ -41,6 +44,7 @@ export function issueVariant(issue: IndexIssue): BadgeVariant {
       return 'green'
     case 'crawled_not_indexed':
     case 'discovered_not_indexed':
+    case 'unknown_to_google':
     case 'thin':
     case 'duplicate_risk':
       return 'yellow'

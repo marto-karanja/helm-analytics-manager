@@ -40,16 +40,52 @@ def test_clicks_message():
     assert alert["message"] == "Organic clicks down 40% week-over-week"
 
 
-def test_zero_impressions_is_red():
-    (alert,) = evaluate(_summary(impressions=_trend(0, 500)))
-    assert alert == {
-        "kind": "zero_impressions",
-        "severity": "red",
-        "message": "Zero search impressions in the last 7 days (possible deindexing)",
-    }
+def _drop(recent, baseline) -> dict:
+    return {"recent_daily": recent, "baseline_daily": baseline}
 
 
-def test_zero_impressions_needs_a_prior_week():
+def test_impressions_collapse_is_red_and_keeps_its_kind():
+    summary = _summary(impressions=_trend(0, 0))
+    summary["impressions_drop"] = _drop([0, 0, 0, 0, 0, 0, 0], 90.0)
+    (alert,) = evaluate(summary)
+    assert alert["kind"] == "zero_impressions" and alert["severity"] == "red"
+    assert "collapsed" in alert["message"] and "not proof" in alert["message"]
+
+
+@pytest.mark.parametrize(
+    ("recent", "baseline"),
+    [
+        ([0, 0, 0, 0, 0, 0, 50], 90.0),  # one healthy day in the week
+        ([4, 4, 4, 4, 4, 4, 4], 90.0),  # mean 4.0 is 4.4% of baseline: trips (see FIRES below)
+        ([0, 0, 0, 0, 0, 0, 0], 4.0),  # a baseline under 5/day is too small to mean anything
+        ([5, 5, 5, 5, 5, 5, 5], 90.0),  # 5.6%: not a collapse
+        ([0, 0, 0, 0, 0, 0, 30], 400.0),  # mean 4.3 is under 5%, but a 30-impression day is 7.5% of baseline... still allowed
+    ],
+)
+def test_impressions_collapse_boundaries(recent, baseline):
+    summary = _summary(impressions=_trend(sum(recent), 0))
+    summary["impressions_drop"] = _drop(recent, baseline)
+    kinds = [a["kind"] for a in evaluate(summary)]
+    fires = recent in ([4, 4, 4, 4, 4, 4, 4], [0, 0, 0, 0, 0, 0, 30])
+    assert ("zero_impressions" in kinds) == fires
+
+
+def test_stray_impressions_in_the_last_week_do_not_suppress_it():
+    # futboltrivia, 2026-11-19, from the real stored rows: [3,0,0,1,0,0,0] against a 53.5/day baseline.
+    summary = _summary(impressions=_trend(4, 0))
+    summary["impressions_drop"] = _drop([3, 0, 0, 1, 0, 0, 0], 53.5)
+    assert "zero_impressions" in [a["kind"] for a in evaluate(summary)]
+
+
+def test_one_spike_day_is_not_a_collapse():
+    summary = _summary(impressions=_trend(40, 0))
+    summary["impressions_drop"] = _drop([0, 0, 0, 0, 0, 0, 40], 900.0)  # mean 5.7 = 0.6% of baseline, but one day is 4.4%...
+    assert "zero_impressions" in [a["kind"] for a in evaluate(summary)]
+    summary["impressions_drop"] = _drop([0, 0, 0, 0, 0, 0, 200], 900.0)  # day at 22% of baseline: the site is not dead
+    assert "zero_impressions" not in [a["kind"] for a in evaluate(summary)]
+
+
+def test_no_impressions_history_is_not_an_alert():
     assert evaluate(_summary(impressions=_trend(0, 0))) == []
 
 
@@ -119,7 +155,7 @@ def test_any_data_at_all_means_not_no_data():
 
 
 def test_every_alert_has_a_kind():
-    alerts = evaluate(
-        _summary(clicks=_trend(10, 100), impressions=_trend(0, 500), sessions=_trend(0, 5), position=(20.0, 5.0))
-    ) + [pull_failed_alert("x")]
+    summary = _summary(clicks=_trend(10, 100), impressions=_trend(0, 500), sessions=_trend(0, 5), position=(20.0, 5.0))
+    summary["impressions_drop"] = _drop([0] * 7, 80.0)
+    alerts = evaluate(summary) + [pull_failed_alert("x")]
     assert {a["kind"] for a in alerts} == {"clicks_drop", "zero_impressions", "sessions_zero_clicks_nonzero", "position_worse", "pull_failed"}
