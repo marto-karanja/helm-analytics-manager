@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ContentDashboard, Project, ProjectDetail, Task, TrafficData, TrafficOverviewItem } from './types'
+import type { ContentDashboard, Project, ProjectDetail, Task, TrafficData, TrafficOverviewItem, TrafficSources } from './types'
 
 export const TOKEN_STORAGE_KEY = 'helm_access_token'
 
@@ -67,6 +67,11 @@ export async function fetchProject(id: string): Promise<ProjectDetail> {
 
 export async function fetchTraffic(projectId: string, days: number): Promise<TrafficData> {
   const resp = await api.get<TrafficData>(`/projects/${projectId}/traffic`, { params: { days } })
+  return resp.data
+}
+
+export async function fetchTrafficSources(projectId: string, days: number): Promise<TrafficSources> {
+  const resp = await api.get<TrafficSources>(`/projects/${projectId}/traffic/sources`, { params: { days } })
   return resp.data
 }
 

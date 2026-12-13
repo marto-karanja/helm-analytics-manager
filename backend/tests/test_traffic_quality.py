@@ -268,3 +268,26 @@ def test_tiny_sites_and_projects_without_search_data_are_left_alone():
     assert impressions_drop(small, TODAY)["baseline_daily"] < alert_rules.IMPRESSIONS_MIN_BASELINE_DAILY
     assert "zero_impressions" not in kinds(small, TODAY)
     assert impressions_drop([{"metric_date": TODAY, "impressions": None, "clicks": None, "avg_position": None, "sessions": 5}], TODAY) is None
+
+
+# ---------------------------------------------------------------- web UI route
+
+
+async def test_ui_sources_route_returns_channels_and_countries(auth_client):
+    p = await make_project()
+    channel, country = bot_rows()
+    await store(p, "channel", channel)
+    await store(p, "country_channel", country)
+    out = (await auth_client.get(f"/api/projects/{p.id}/traffic/sources?days=90")).json()
+    assert out["available"] is True and out["total_sessions"] == 28 * 132
+    assert out["channels"][0]["channel"] == "Direct" and out["countries"][0]["country"] == "United States"
+    assert out["data_from"] > out["range"]["start"] and out["range"]["days"] == 90
+
+
+async def test_ui_sources_route_empty_auth_and_unknown(client, auth_client):
+    p = await make_project()
+    out = (await auth_client.get(f"/api/projects/{p.id}/traffic/sources")).json()
+    assert out["available"] is False and "No GA4 channel data" in out["note"]
+    assert (await auth_client.get(f"/api/projects/{uuid.uuid4()}/traffic/sources")).status_code == 404
+    del client.headers["Authorization"]
+    assert (await client.get(f"/api/projects/{p.id}/traffic/sources")).status_code == 401

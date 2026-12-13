@@ -154,7 +154,10 @@ def _metrics(v: dict, total: int) -> dict:
 
 
 async def get_traffic_channels(db: AsyncSession, slug: str, days: int) -> dict:
-    project = await find_project(db, slug)
+    return await _channels(db, await find_project(db, slug), days)
+
+
+async def _channels(db: AsyncSession, project: Project, days: int) -> dict:
     start, end = await _window(db, project, days)
     channel_rows = await _rows(db, project, "channel", start, end)
     totals = _sum_rows(channel_rows, lambda g: g["key"])
@@ -168,7 +171,7 @@ async def get_traffic_channels(db: AsyncSession, slug: str, days: int) -> dict:
     series = {ch: [{"date": d, "sessions": n} for d, n in sorted(days_.items())] for ch, days_ in daily.items()}
     return _plain(
         {
-            "project": slug,
+            "project": project.slug,
             "ga4_property": project.ga4_property_id,
             "range": {"start": start, "end": end, "days": days},
             "total_sessions": total,
@@ -181,7 +184,10 @@ async def get_traffic_channels(db: AsyncSession, slug: str, days: int) -> dict:
 
 
 async def get_traffic_quality(db: AsyncSession, slug: str, days: int) -> dict:
-    project = await find_project(db, slug)
+    return await _quality(db, await find_project(db, slug), days)
+
+
+async def _quality(db: AsyncSession, project: Project, days: int) -> dict:
     start, end = await _window(db, project, days)
     country_rows = await _rows(db, project, "country_channel", start, end)
     landing_rows = await _rows(db, project, "landing_channel", start, end)
@@ -212,7 +218,7 @@ async def get_traffic_quality(db: AsyncSession, slug: str, days: int) -> dict:
     )[:TOP_LOW_COMBINATIONS]
     return _plain(
         {
-            "project": slug,
+            "project": project.slug,
             "ga4_property": project.ga4_property_id,
             "range": {"start": start, "end": end, "days": days},
             "total_sessions": total_sessions,
@@ -227,6 +233,32 @@ async def get_traffic_quality(db: AsyncSession, slug: str, days: int) -> dict:
             "landing_pages": table(landing_rows, "landing_page", TOP_LANDING_PAGES),
             "top_low_engagement_combinations": low,
             "caveats": CAVEATS,
+        }
+    )
+
+
+async def get_traffic_sources(db: AsyncSession, project: Project, days: int) -> dict:
+    """Channels and countries in one answer, for the web UI. The caller has already checked access to `project`."""
+    channels = await _channels(db, project, days)
+    try:
+        quality = await _quality(db, project, days)
+    except McpToolError:  # channel totals without country rows: still worth showing
+        quality = None
+    # The window asked for can be longer than what has been collected; say where the data really begins.
+    first = (
+        await db.execute(select(func.min(Ga4Breakdown.metric_date)).where(Ga4Breakdown.project_id == project.id, Ga4Breakdown.kind == "channel"))
+    ).scalar_one()
+    return _plain(
+        {
+            "available": True,
+            "range": channels["range"],
+            "data_from": first,
+            "total_sessions": channels["total_sessions"],
+            "channels": channels["channels"],
+            "source_medium": channels["source_medium"],
+            "daily_by_channel": channels["daily_by_channel"],
+            "countries": quality["countries"] if quality else [],
+            "suspected_bot_share": quality["suspected_bot_share"] if quality else None,
         }
     )
 

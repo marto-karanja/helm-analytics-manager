@@ -136,3 +136,25 @@ export interface ContentDashboard {
   totals: ContentTotals
   items: ContentItem[]
 }
+
+export interface SessionMetrics {
+  sessions: number
+  share: number | null
+  engaged_sessions: number
+  engagement_rate: number | null
+  avg_session_duration_seconds: number | null
+}
+
+export type TrafficSources =
+  | { available: false; note: string }
+  | {
+      available: true
+      range: { start: string; end: string; days: number }
+      data_from: string
+      total_sessions: number
+      channels: (SessionMetrics & { channel: string })[]
+      source_medium: (SessionMetrics & { source_medium: string })[]
+      daily_by_channel: Record<string, { date: string; sessions: number }[]>
+      countries: (SessionMetrics & { country: string; top_channel: string; low_quality: boolean })[]
+      suspected_bot_share: number | null
+    }

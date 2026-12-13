@@ -6,8 +6,10 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app import traffic_quality
 from app.core.users import current_active_user
 from app.db.session import get_async_session
+from app.mcp_server.service import McpToolError
 from app.models.project import Project, Task, TrafficDaily, TrafficSnapshot
 from app.models.user import User
 from app.schemas.project import (
@@ -134,6 +136,26 @@ async def get_project_traffic(
         )
         rows = list(result.scalars().all())
     return {"days": rows, "last_collected_at": await _last_collected_at(session, project_id)}
+
+
+@router.get("/projects/{project_id}/traffic/sources")
+async def get_project_traffic_sources(
+    project_id: uuid.UUID,
+    days: int = Query(28, ge=1, le=traffic_quality.MAX_DAYS),
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """GA4 channels, source/medium and countries for the project page. The same numbers the token API serves; a
+    project with nothing stored answers `available: false` with the reason, so the UI shows it as an empty state."""
+    project = (
+        await session.execute(select(Project).where(Project.id == project_id, Project.is_demo == user.is_demo))
+    ).scalar_one_or_none()
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    try:
+        return await traffic_quality.get_traffic_sources(session, project, days)
+    except McpToolError as exc:
+        return {"available": False, "note": str(exc)}
 
 
 async def _clicks_series(session: AsyncSession, project_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[int | None]]:

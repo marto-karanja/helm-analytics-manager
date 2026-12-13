@@ -8,6 +8,7 @@ import { RankingsSection } from '@/components/RankingsSection'
 import { SitemapsSection } from '@/components/SitemapsSection'
 import { TaskBoard } from '@/components/TaskBoard'
 import { TrafficSection } from '@/components/TrafficSection'
+import { TrafficSourcesSection } from '@/components/TrafficSourcesSection'
 import { TrendChip } from '@/components/TrendChip'
 import { SeverityBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -193,6 +194,7 @@ export function ProjectDetailPage() {
       )}
 
       {project.is_pipeline && <TrafficSection project={project} isDemo={isDemo} />}
+      {project.is_pipeline && project.ga4_property_id && <TrafficSourcesSection projectId={project.id} />}
 
       <Card>
         <CardHeader>
