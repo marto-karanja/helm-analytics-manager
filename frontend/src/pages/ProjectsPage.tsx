@@ -59,7 +59,7 @@ export function ProjectsPage() {
         <tbody>
           {shown.map((p) => (
             <TR key={p.id} className="align-top">
-              <TD sticky className="whitespace-nowrap">
+              <TD sticky className="max-w-36 sm:max-w-none sm:whitespace-nowrap">
                 <Link to={`/projects/${p.id}`} className="font-medium hover:underline">
                   {p.name}
                 </Link>
