@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Table, TD, TH, THead, TR } from '@/components/ui/table'
 import { fetchContentDashboard } from '@/lib/api'
 import { AXIS_LINE, AXIS_TICK, CHART, TOOLTIP_PROPS } from '@/lib/chartTheme'
+import { formatSchedule } from '@/lib/schedule'
 import { formatNumber } from '@/lib/traffic'
 import type { ContentDashboard, ContentItem, ContentPoint } from '@/lib/types'
 import { PageLoading } from '@/components/ui/skeleton'
@@ -54,7 +55,7 @@ function Spark({ points, field, label }: { points: ContentPoint[]; field: 'publi
   )
 }
 
-const COLUMNS = ['Site', 'Status', 'Published', 'In queue', 'Blocked', 'Per day', 'Queue lasts', 'Last published', 'Queue trend']
+const COLUMNS = ['Site', 'Status', 'Schedule', 'Published', 'In queue', 'Blocked', 'Per day', 'Queue lasts', 'Last published', 'Queue trend']
 
 function ContentTable({ items }: { items: ContentItem[] }) {
   return (
@@ -62,7 +63,7 @@ function ContentTable({ items }: { items: ContentItem[] }) {
       <THead>
         <tr>
           {COLUMNS.map((h) => (
-            <TH key={h} numeric={h !== 'Site' && h !== 'Status'} sticky={h === 'Site'} className="whitespace-nowrap">
+            <TH key={h} numeric={h !== 'Site' && h !== 'Status' && h !== 'Schedule'} sticky={h === 'Site'} className="whitespace-nowrap">
               {h}
             </TH>
           ))}
@@ -79,6 +80,7 @@ function ContentTable({ items }: { items: ContentItem[] }) {
             <TD>
               <SeverityBadge severity={i.severity} />
             </TD>
+            <TD className="whitespace-nowrap">{formatSchedule(i.schedule)}</TD>
             <TD numeric>{formatNumber(i.published)}</TD>
             <TD numeric className={i.queued === 0 ? 'font-medium text-destructive' : ''}>
               {formatNumber(i.queued)}
@@ -135,7 +137,7 @@ export function ContentPage() {
       <div>
         <h1 className="text-xl font-semibold">Content</h1>
         <p className="text-sm text-muted-foreground">
-          Articles each publishing pipeline has written, and how many are still waiting in its queue. Counts come from the
+          Articles each publishing pipeline has published, and how many are still waiting in its queue. Counts come from the
           latest sync from the pipelines; the rate is measured over the last 4 weeks of syncs.
         </p>
       </div>

@@ -1,4 +1,14 @@
+export type TechCategory = 'language' | 'frontend' | 'backend' | 'database' | 'cms' | 'hosting' | 'service' | 'other'
+
+export interface TechItem {
+  category: TechCategory
+  name: string
+  version: string | null
+  notes: string | null
+}
+
 export interface Project {
+  tech_stack: TechItem[]
   id: string
   slug: string
   name: string
@@ -31,7 +41,16 @@ export interface Task {
   updated_at: string
 }
 
+export interface PublishSchedule {
+  days: number[]
+  times: string[]
+  mode: 'next' | 'dated'
+  per_run: number
+  queue_ends_on: string | null
+}
+
 export interface PipelineSnapshot {
+  schedule: PublishSchedule | null
   id: string
   synced_at: string
   total_articles_written: number | null
@@ -106,6 +125,7 @@ export interface ContentPoint {
 }
 
 export interface ContentItem {
+  schedule: PublishSchedule | null
   project_id: string
   slug: string
   name: string

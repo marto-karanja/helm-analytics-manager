@@ -1,6 +1,6 @@
 """The content dashboard: articles published and articles still queued, per pipeline, from the synced snapshots."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -39,6 +39,7 @@ class ContentItem(BaseModel):
     severity: str | None
     published_per_day: float | None
     days_to_clear_queue: int | None
+    schedule: dict | None
     history: list[ContentPoint]
 
 
@@ -57,6 +58,19 @@ class ContentDashboard(BaseModel):
     items: list[ContentItem]
 
 
+def _published(snapshot: PipelineSnapshot) -> int | None:
+    """Articles actually published: everything written, less what is still queued or blocked."""
+    if snapshot.total_articles_written is None:
+        return None
+    return max(snapshot.total_articles_written - (snapshot.backlog_count or 0) - (snapshot.blocked_count or 0), 0)
+
+
+def _scheduled_days_left(snapshot: PipelineSnapshot | None, today: date) -> int | None:
+    """Days until the last queued article goes out on the pipeline's own schedule; None if it sent none."""
+    ends = (snapshot.schedule or {}).get("queue_ends_on") if snapshot else None
+    return max((date.fromisoformat(ends) - today).days, 0) if ends else None
+
+
 def _rate(snapshots: list[PipelineSnapshot]) -> float | None:
     """Articles published per day over the last RATE_WINDOW_DAYS of snapshots (newest first in `snapshots`).
 
@@ -71,7 +85,7 @@ def _rate(snapshots: list[PipelineSnapshot]) -> float | None:
     days = (newest.synced_at - oldest.synced_at).total_seconds() / 86400
     if days < 1:
         return None
-    gained = newest.total_articles_written - oldest.total_articles_written
+    gained = _published(newest) - _published(oldest)
     if gained < 0:
         return None
     return round(gained / days, 2)
@@ -108,7 +122,7 @@ async def content_dashboard(
                 "slug": project.slug,
                 "name": project.name,
                 "url": project.url,
-                "published": latest.total_articles_written if latest else None,
+                "published": _published(latest) if latest else None,
                 "queued": queued,
                 "blocked": latest.blocked_count if latest else None,
                 "oldest_queued_days": latest.oldest_backlog_age_days if latest else None,
@@ -116,9 +130,13 @@ async def content_dashboard(
                 "last_synced_at": latest.synced_at if latest else None,
                 "severity": latest.alert_severity if latest else None,
                 "published_per_day": rate,
-                "days_to_clear_queue": _days_to_clear(queued, rate),
+                "days_to_clear_queue": (
+                    scheduled if (scheduled := _scheduled_days_left(latest, date.today())) is not None
+                    else _days_to_clear(queued, rate)
+                ),
+                "schedule": latest.schedule if latest else None,
                 "history": [
-                    {"at": s.synced_at, "published": s.total_articles_written, "queued": s.backlog_count}
+                    {"at": s.synced_at, "published": _published(s), "queued": s.backlog_count}
                     for s in reversed(snaps[:HISTORY_POINTS])
                 ],
             }

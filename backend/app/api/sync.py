@@ -102,6 +102,7 @@ async def receive_sync(
                 oldest_backlog_age_days=item.metrics.oldest_backlog_age_days,
                 last_published_at=last_published_at,
                 last_7_runs=item.metrics.last_7_runs,
+                schedule=item.metrics.schedule.model_dump(mode="json") if item.metrics.schedule else None,
                 alert_severity=item.pipeline_alert_severity,
                 alert_messages=item.pipeline_alert_messages,
             )

@@ -7,6 +7,7 @@ import { KeywordsSection } from '@/components/KeywordsSection'
 import { RankingsSection } from '@/components/RankingsSection'
 import { SitemapsSection } from '@/components/SitemapsSection'
 import { TaskBoard } from '@/components/TaskBoard'
+import { TechStackSection } from '@/components/TechStackSection'
 import { TrafficSection } from '@/components/TrafficSection'
 import { TrafficSourcesSection } from '@/components/TrafficSourcesSection'
 import { TrendChip } from '@/components/TrendChip'
@@ -16,6 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label, Textarea } from '@/components/ui/input'
 import { useAuth } from '@/contexts/AuthContext'
 import { fetchProject, updateProject } from '@/lib/api'
+import { formatSchedule } from '@/lib/schedule'
 import { formatNumber } from '@/lib/traffic'
 import type { ProjectDetail } from '@/lib/types'
 import { PageLoading } from '@/components/ui/skeleton'
@@ -50,7 +52,14 @@ function ProjectKpis({ project }: { project: ProjectDetail }) {
       <Kpi label="Clicks (7d)" value={clicks ? formatNumber(clicks.recent) : '—'}>
         <TrendChip pct={clicks?.pct_change} />
       </Kpi>
-      <Kpi label="Published" value={formatNumber(pipeline?.total_articles_written)} />
+      <Kpi
+        label="Published"
+        value={formatNumber(
+          pipeline?.total_articles_written == null
+            ? null
+            : Math.max(pipeline.total_articles_written - (pipeline.backlog_count ?? 0) - (pipeline.blocked_count ?? 0), 0),
+        )}
+      />
       <Kpi label="In queue" value={formatNumber(pipeline?.backlog_count)} />
       <Kpi label="Open tasks" value={String(project.tasks.filter((t) => t.status !== 'done').length)} />
     </div>
@@ -120,6 +129,9 @@ export function ProjectDetailPage() {
           <a href={project.url} target="_blank" rel="noreferrer" className="text-sm text-muted-foreground hover:underline">
             {project.url}
           </a>
+          {project.pipeline_snapshots[0]?.schedule && (
+            <p className="text-sm text-muted-foreground">Publishes: {formatSchedule(project.pipeline_snapshots[0].schedule)}</p>
+          )}
         </div>
         {project.is_pipeline && <SeverityBadge severity={project.latest_alert_severity} />}
       </div>
@@ -181,6 +193,13 @@ export function ProjectDetailPage() {
           </Card>
         ))}
       </div>
+
+      <TechStackSection
+        key={project.id}
+        project={project}
+        readOnly={isDemo}
+        onSaved={(updated) => setProject({ ...project, tech_stack: updated.tech_stack })}
+      />
 
       {project.is_pipeline && (
         <Card>

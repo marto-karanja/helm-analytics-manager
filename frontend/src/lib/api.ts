@@ -82,7 +82,7 @@ export async function fetchTrafficOverview(): Promise<TrafficOverviewItem[]> {
 
 export async function updateProject(
   id: string,
-  data: Partial<Pick<Project, 'goals' | 'current_status' | 'blockers' | 'priority_notes'>>,
+  data: Partial<Pick<Project, 'goals' | 'current_status' | 'blockers' | 'priority_notes' | 'tech_stack'>>,
 ): Promise<Project> {
   const resp = await api.patch<Project>(`/projects/${id}`, data)
   return resp.data

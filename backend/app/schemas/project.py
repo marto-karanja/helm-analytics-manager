@@ -1,7 +1,20 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+TechCategory = Literal["language", "frontend", "backend", "database", "cms", "hosting", "service", "other"]
+MAX_TECH_ITEMS = 60
+
+
+class TechItem(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    category: TechCategory = "other"
+    name: str = Field(min_length=1, max_length=80)
+    version: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=300)
 
 
 class ProjectRead(BaseModel):
@@ -19,6 +32,7 @@ class ProjectRead(BaseModel):
     current_status: str | None
     blockers: str | None
     priority_notes: str | None
+    tech_stack: list[TechItem] = []
     is_pipeline: bool
     pipeline_task_name: str | None
     gsc_site_url: str | None
@@ -28,8 +42,14 @@ class ProjectRead(BaseModel):
     latest_alert_severity: str | None = None
     open_task_count: int = 0
 
+    @field_validator("tech_stack", mode="before")
+    @classmethod
+    def _no_stack_is_empty(cls, value):
+        return value or []
+
 
 class ProjectUpdate(BaseModel):
+    tech_stack: list[TechItem] | None = Field(default=None, max_length=MAX_TECH_ITEMS)
     goals: str | None = None
     current_status: str | None = None
     blockers: str | None = None
@@ -76,6 +96,7 @@ class PipelineSnapshotRead(BaseModel):
     oldest_backlog_age_days: int | None
     last_published_at: datetime | None
     last_7_runs: list | None
+    schedule: dict | None = None
     alert_severity: str | None
     alert_messages: list | None
 

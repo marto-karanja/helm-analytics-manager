@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from app.core.config import settings
 from app.db.session import async_session_maker
 from app.models.project import PipelineSnapshot, Project
 
@@ -18,7 +19,7 @@ async def _pipeline(published_by_age: list[tuple[int, int, int]]) -> str:
                 PipelineSnapshot(
                     project_id=project.id,
                     synced_at=now - timedelta(days=days_ago),
-                    total_articles_written=published,
+                    total_articles_written=published + queued + 1,  # written = published + queued + blocked
                     backlog_count=queued,
                     blocked_count=1,
                     alert_severity="green",
@@ -72,3 +73,25 @@ async def test_demo_user_sees_only_demo_pipelines(client):
     slug = await _pipeline([(0, 10, 1)])  # a real (non-demo) pipeline
     body = (await client.get("/api/content/dashboard", headers={"Authorization": f"Bearer {token}"})).json()
     assert all(i["slug"] != slug for i in body["items"])
+
+
+async def test_synced_schedule_is_shown_and_sets_how_long_the_queue_lasts(client, auth_client):
+    slug = f"sched-{uuid.uuid4()}"
+    ends = (datetime.now(timezone.utc).date() + timedelta(days=30)).isoformat()
+    schedule = {"days": [0, 2, 4], "times": ["12:43"], "mode": "next", "per_run": 1, "queue_ends_on": ends}
+    payload = {
+        "pipelines": [
+            {
+                "slug": slug,
+                "name": slug,
+                "url": "https://example.com",
+                "pipeline_alert_severity": "green",
+                "metrics": {"total_articles_written": 20, "backlog_count": 12, "blocked_count": 0, "schedule": schedule},
+            }
+        ]
+    }
+    sent = await client.post("/api/sync", json=payload, headers={"Authorization": f"Bearer {settings.sync_token}"})
+    assert sent.status_code == 202
+    item = _item((await auth_client.get("/api/content/dashboard")).json(), slug)
+    assert item["schedule"] == schedule and item["published"] == 8
+    assert 29 <= item["days_to_clear_queue"] <= 31

@@ -34,6 +34,9 @@ class Project(Base):
     blockers: Mapped[str | None] = mapped_column(Text, nullable=True)
     priority_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # [{category, name, version, notes}], edited in the UI only; the sync never touches it.
+    tech_stack: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
     is_pipeline: Mapped[bool] = mapped_column(Boolean, default=False)
     # demo projects are a separate, frozen dataset shown only to the demo
     # account -- never live-synced, never mixed with the real user's rows.
@@ -71,6 +74,7 @@ class PipelineSnapshot(Base):
     oldest_backlog_age_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_7_runs: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    schedule: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     # merged output of alerts.evaluate() + search_alerts.evaluate_search()
     alert_severity: Mapped[str | None] = mapped_column(String(50), nullable=True)

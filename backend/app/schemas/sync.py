@@ -1,4 +1,7 @@
-from pydantic import BaseModel
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
 
 
 class PortfolioSyncItem(BaseModel):
@@ -15,7 +18,18 @@ class PortfolioSyncItem(BaseModel):
     priority_notes: str | None = None
 
 
+class PublishSchedule(BaseModel):
+    """When a pipeline publishes, as worked out on the publishing machine. Days are Monday=0 to Sunday=6."""
+
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
+    times: list[str] = []
+    mode: Literal["next", "dated"] = "next"
+    per_run: int = Field(default=1, ge=1)
+    queue_ends_on: date | None = None
+
+
 class PipelineMetrics(BaseModel):
+    schedule: PublishSchedule | None = None
     total_articles_written: int | None = None
     backlog_count: int | None = None
     blocked_count: int | None = None
