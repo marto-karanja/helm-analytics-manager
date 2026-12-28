@@ -7,6 +7,7 @@ import { KeywordsSection } from '@/components/KeywordsSection'
 import { RankingsSection } from '@/components/RankingsSection'
 import { SitemapsSection } from '@/components/SitemapsSection'
 import { TaskBoard } from '@/components/TaskBoard'
+import { ScheduleSection } from '@/components/ScheduleSection'
 import { TechStackSection } from '@/components/TechStackSection'
 import { TrafficSection } from '@/components/TrafficSection'
 import { TrafficSourcesSection } from '@/components/TrafficSourcesSection'
@@ -193,6 +194,8 @@ export function ProjectDetailPage() {
           </Card>
         ))}
       </div>
+
+      {project.is_pipeline && <ScheduleSection projectId={project.id} readOnly={isDemo} />}
 
       <TechStackSection
         key={project.id}

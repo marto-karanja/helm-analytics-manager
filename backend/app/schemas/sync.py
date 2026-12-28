@@ -25,6 +25,11 @@ class PublishSchedule(BaseModel):
     times: list[str] = []
     mode: Literal["next", "dated"] = "next"
     per_run: int = Field(default=1, ge=1)
+    # Limits set by the task's script; a requested change must stay inside them.
+    gate: list[int] | None = None
+    earliest: str | None = None
+    # Articles published in each of the last 12 seven-day windows, oldest first.
+    weekly: list[int] | None = None
     queue_ends_on: date | None = None
 
 

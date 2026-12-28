@@ -42,6 +42,11 @@ export interface Task {
 }
 
 export interface PublishSchedule {
+  /** Limits set by the publishing script; null when there are none. */
+  gate?: number[] | null
+  earliest?: string | null
+  /** Articles published per seven-day window, oldest first. */
+  weekly?: number[] | null
   days: number[]
   times: string[]
   mode: 'next' | 'dated'
@@ -178,3 +183,27 @@ export type TrafficSources =
       countries: (SessionMetrics & { country: string; top_channel: string; low_quality: boolean })[]
       suspected_bot_share: number | null
     }
+
+export interface ScheduleVersion {
+  observed_at: string
+  days: number[]
+  times: string[]
+  mode: 'next' | 'dated'
+  per_run: number
+}
+
+export interface ScheduleChange {
+  id: string
+  days: number[]
+  times: string[]
+  status: 'pending' | 'applied' | 'failed' | 'cancelled'
+  requested_at: string
+  done_at: string | null
+  error: string | null
+}
+
+export interface ScheduleData {
+  current: PublishSchedule | null
+  history: ScheduleVersion[]
+  changes: ScheduleChange[]
+}

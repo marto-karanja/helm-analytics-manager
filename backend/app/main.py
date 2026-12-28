@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import admin, auth, content, indexing, keywords, projects, reports, sync, v1
+from app.api import admin, auth, content, indexing, keywords, projects, reports, schedules, sync, v1
 from app.core.config import settings
 from app.core.demo_seed import seed_demo_data
 from app.core.ratelimit import rate_limit_middleware
@@ -35,6 +35,8 @@ app.include_router(sync.router, prefix="/api", tags=["sync"])
 app.include_router(indexing.router, prefix="/api", tags=["indexing"])
 app.include_router(keywords.router, prefix="/api", tags=["keywords"])
 app.include_router(content.router, prefix="/api", tags=["content"])
+app.include_router(schedules.router, prefix="/api", tags=["schedules"])
+app.include_router(schedules.agent_router, prefix="/api", tags=["schedules"])
 app.include_router(reports.router, prefix="/api", tags=["reports"])
 app.include_router(admin.router, prefix="/api", tags=["admin"])
 app.include_router(v1.router, prefix="/api")

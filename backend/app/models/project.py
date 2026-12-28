@@ -154,3 +154,33 @@ class Task(Base):
     )
 
     project: Mapped["Project"] = relationship(back_populates="tasks")
+
+
+class ScheduleVersion(Base):
+    """A publishing schedule as observed on the publishing PC; a new row only when it changes."""
+
+    __tablename__ = "schedule_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    days: Mapped[list] = mapped_column(JSONB)
+    times: Mapped[list] = mapped_column(JSONB)
+    mode: Mapped[str] = mapped_column(String(10))
+    per_run: Mapped[int] = mapped_column(Integer)
+
+
+class ScheduleChange(Base):
+    """A change asked for in the web UI. Only the publishing PC can apply it."""
+
+    __tablename__ = "schedule_changes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    days: Mapped[list] = mapped_column(JSONB)
+    times: Mapped[list] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | applied | failed | cancelled
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    requested_by: Mapped[str] = mapped_column(String(320))
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)

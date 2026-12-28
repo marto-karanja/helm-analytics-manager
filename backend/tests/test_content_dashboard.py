@@ -93,5 +93,5 @@ async def test_synced_schedule_is_shown_and_sets_how_long_the_queue_lasts(client
     sent = await client.post("/api/sync", json=payload, headers={"Authorization": f"Bearer {settings.sync_token}"})
     assert sent.status_code == 202
     item = _item((await auth_client.get("/api/content/dashboard")).json(), slug)
-    assert item["schedule"] == schedule and item["published"] == 8
+    assert item["schedule"] == {**schedule, "gate": None, "earliest": None, "weekly": None} and item["published"] == 8
     assert 29 <= item["days_to_clear_queue"] <= 31

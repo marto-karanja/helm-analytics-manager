@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ContentDashboard, Project, ProjectDetail, Task, TrafficData, TrafficOverviewItem, TrafficSources } from './types'
+import type { ContentDashboard, Project, ProjectDetail, ScheduleData, Task, TrafficData, TrafficOverviewItem, TrafficSources } from './types'
 
 export const TOKEN_STORAGE_KEY = 'helm_access_token'
 
@@ -101,4 +101,17 @@ export async function updateTask(taskId: string, data: Partial<Pick<Task, 'title
 export async function fetchContentDashboard(): Promise<ContentDashboard> {
   const resp = await api.get<ContentDashboard>('/content/dashboard')
   return resp.data
+}
+
+export async function fetchSchedule(projectId: string): Promise<ScheduleData> {
+  const resp = await api.get<ScheduleData>(`/projects/${projectId}/schedule`)
+  return resp.data
+}
+
+export async function requestScheduleChange(projectId: string, data: { days: number[]; times: string[] }): Promise<void> {
+  await api.post(`/projects/${projectId}/schedule/changes`, data)
+}
+
+export async function cancelScheduleChange(projectId: string): Promise<void> {
+  await api.delete(`/projects/${projectId}/schedule/changes`)
 }

@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import verify_sync_token
+from app.api.schedules import record_schedule
 from app.db.session import get_async_session
 from app.models.project import PipelineSnapshot, Project
 from app.schemas.sync import PipelineSyncItem, PortfolioSyncItem, SyncPayload
@@ -93,6 +94,9 @@ async def receive_sync(
         last_published_at = (
             datetime.fromisoformat(item.metrics.last_published_at) if item.metrics.last_published_at else None
         )
+        schedule = item.metrics.schedule.model_dump(mode="json") if item.metrics.schedule else None
+        if schedule:
+            await record_schedule(session, project.id, schedule)
         session.add(
             PipelineSnapshot(
                 project_id=project.id,
@@ -102,7 +106,7 @@ async def receive_sync(
                 oldest_backlog_age_days=item.metrics.oldest_backlog_age_days,
                 last_published_at=last_published_at,
                 last_7_runs=item.metrics.last_7_runs,
-                schedule=item.metrics.schedule.model_dump(mode="json") if item.metrics.schedule else None,
+                schedule=schedule,
                 alert_severity=item.pipeline_alert_severity,
                 alert_messages=item.pipeline_alert_messages,
             )
