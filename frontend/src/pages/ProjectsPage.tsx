@@ -59,15 +59,17 @@ export function ProjectsPage() {
         <tbody>
           {shown.map((p) => (
             <TR key={p.id} className="align-top">
-              <TD sticky className="max-w-36 [overflow-wrap:anywhere] sm:max-w-none sm:whitespace-nowrap">
-                <Link to={`/projects/${p.id}`} className="font-medium hover:underline">
-                  {p.name}
-                </Link>
-                {p.is_pipeline && (
-                  <div className="mt-1">
-                    <SeverityBadge severity={p.latest_alert_severity} />
-                  </div>
-                )}
+              <TD sticky className="sm:whitespace-nowrap">
+                <div className="w-32 [overflow-wrap:anywhere] sm:w-auto">
+                  <Link to={`/projects/${p.id}`} className="font-medium hover:underline">
+                    {p.name}
+                  </Link>
+                  {p.is_pipeline && (
+                    <div className="mt-1">
+                      <SeverityBadge severity={p.latest_alert_severity} />
+                    </div>
+                  )}
+                </div>
               </TD>
               {COLUMNS.map((c) => (
                 <TD key={c.label} className="min-w-40">
