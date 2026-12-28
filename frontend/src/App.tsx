@@ -6,6 +6,7 @@ import { LoginPage } from '@/pages/LoginPage'
 
 const ContentPage = React.lazy(() => import('@/pages/ContentPage').then((m) => ({ default: m.ContentPage })))
 const OverviewPage = React.lazy(() => import('@/pages/OverviewPage').then((m) => ({ default: m.OverviewPage })))
+const ProjectsPage = React.lazy(() => import('@/pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })))
 const ReportsPage = React.lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
 const SettingsPage = React.lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const ProjectDetailPage = React.lazy(() => import('@/pages/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage })))
@@ -33,6 +34,7 @@ export default function App() {
       >
         <Route path="/" element={<OverviewPage />} />
         <Route path="/content" element={<ContentPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/traffic" element={<TrafficPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/reports" element={<ReportsPage />} />

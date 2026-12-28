@@ -1,4 +1,4 @@
-import { FileText, LayoutGrid, Newspaper, LineChart, ListChecks, LogOut, Settings } from 'lucide-react'
+import { FileText, FolderKanban, LayoutGrid, Newspaper, LineChart, ListChecks, LogOut, Settings } from 'lucide-react'
 import * as React from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Logo } from '@/components/Logo'
@@ -34,6 +34,9 @@ export function Layout() {
           <nav className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <NavLink to="/" end title="Overview" aria-label="Overview" className={navLinkClass}>
               <LayoutGrid size={16} /> <span className="hidden sm:inline">Overview</span>
+            </NavLink>
+            <NavLink to="/projects" end title="Projects" aria-label="Projects" className={navLinkClass}>
+              <FolderKanban size={16} /> <span className="hidden sm:inline">Projects</span>
             </NavLink>
             <NavLink to="/content" title="Content" aria-label="Content" className={navLinkClass}>
               <Newspaper size={16} /> <span className="hidden sm:inline">Content</span>
