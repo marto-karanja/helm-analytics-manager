@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indexing import classify as rules
+from app.indexing.signals import fetch_failed
 from app.models.indexing import IndexingSnapshot, PageSignal, SitemapUrl, UrlInspection, UrlStatusHistory
 
 
@@ -47,6 +48,34 @@ async def latest_signals(db: AsyncSession, project_id: uuid.UUID, as_of: datetim
     return {row.url: row for row in result.scalars()}
 
 
+async def confirmed_signals(db: AsyncSession, project_id: uuid.UUID, as_of: datetime | None = None) -> dict[str, PageSignal]:
+    """The page fetch to judge each URL by. A failure counts only when two runs in a row failed; after a single
+    failure the previous good fetch stands, and a URL with nothing else on record counts as not fetched yet."""
+    ranked = select(
+        PageSignal.id,
+        func.row_number().over(partition_by=PageSignal.url, order_by=PageSignal.fetched_at.desc()).label("age"),
+    ).where(PageSignal.project_id == project_id)
+    if as_of is not None:
+        ranked = ranked.where(PageSignal.fetched_at <= as_of)
+    ranked = ranked.subquery()
+    result = await db.execute(
+        select(PageSignal).join(ranked, ranked.c.id == PageSignal.id).where(ranked.c.age <= 2).order_by(ranked.c.age)
+    )
+    recent: dict[str, list[PageSignal]] = {}
+    for row in result.scalars():
+        recent.setdefault(row.url, []).append(row)
+
+    confirmed: dict[str, PageSignal] = {}
+    for url, rows in recent.items():
+        latest = rows[0]
+        if not fetch_failed(latest.http_status, latest.error):
+            confirmed[url] = latest
+        elif len(rows) == 2:
+            previous_failed = fetch_failed(rows[1].http_status, rows[1].error)
+            confirmed[url] = latest if previous_failed else rows[1]
+    return confirmed
+
+
 def make_facts(url: str, inspection: UrlInspection | None, signal: PageSignal | None) -> rules.UrlFacts:
     return rules.UrlFacts(
         url=url,
@@ -76,7 +105,7 @@ async def url_statuses(
     ("reconstructed"). `status_as_of` prefers the exact stored history when it covers the date."""
     urls = await live_urls(db, project_id, as_of)
     inspections = await latest_inspections(db, project_id, as_of)
-    signals = await latest_signals(db, project_id, as_of)
+    signals = await confirmed_signals(db, project_id, as_of)
     facts = [make_facts(u.url, inspections.get(u.url), signals.get(u.url)) for u in urls]
     issues = rules.classify_all(facts, thin_words)
     rows = []

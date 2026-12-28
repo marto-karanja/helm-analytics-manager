@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, select, update
 from app.core import app_settings
 from app.indexing import inspection as inspection_api
 from app.indexing import jobs, service
+from app.indexing import classify as rules
 from app.indexing.signals import FetchedPage
 from app.models.indexing import AppSetting, PageSignal, SitemapStatus, SitemapUrl, UrlInspection
 from app.models.project import Project
@@ -194,6 +195,72 @@ async def test_build_signal_records_fetch_errors_and_header_noindex():
     assert errored.error == "Timeout" and errored.word_count is None
     page = FetchedPage("https://site.example/y", 200, GOOD.format(n="y", words="word " * 400), x_robots_noindex=True)
     assert jobs.build_signal(uuid.uuid4(), page).noindex is True
+
+
+def page_at(path: str, status: int | None = 200, error: str | None = None) -> FetchedPage:
+    html = GOOD.format(n=path, words="word " * 400) if status == 200 else None
+    return FetchedPage(f"https://site.example{path}", status, html, error=error)
+
+
+@pytest.mark.parametrize("bad", [page_at("/a", None, "ConnectionError"), page_at("/a", 530)])
+async def test_transient_failures_are_retried_within_the_run(monkeypatch, bad):
+    monkeypatch.setattr(jobs, "RETRY_DELAYS_SECONDS", (0, 0))
+    answers = [bad, page_at("/a")]
+    assert jobs.fetch_with_retry(lambda url: answers.pop(0), bad.url).http_status == 200
+
+    calls = []
+    assert jobs.fetch_with_retry(lambda url: calls.append(url) or bad, bad.url) is bad
+    assert len(calls) == 3
+
+
+async def test_a_missing_page_is_not_retried_within_the_run():
+    calls = []
+    jobs.fetch_with_retry(lambda url: calls.append(url) or page_at("/a", 404), "https://site.example/a")
+    assert len(calls) == 1
+
+
+async def test_retries_stop_when_the_whole_site_is_down(monkeypatch):
+    monkeypatch.setattr(jobs, "RETRY_DELAYS_SECONDS", (0,))
+    project = await make_project()
+    paths = [f"/{n}" for n in range(8)]
+    await seed_urls(project, *paths)
+    fetch = page_fetcher({f"https://site.example{p}": page_at(p, None, "ConnectionError") for p in paths})
+    await jobs.run_page_signals(async_session_maker, fetch=fetch, now=NOW)
+    assert len(fetch.calls) == 5 * 2 + 3
+
+
+async def test_a_failure_is_flagged_only_after_two_runs_and_rechecked_next_run(monkeypatch):
+    monkeypatch.setattr(jobs, "RETRY_DELAYS_SECONDS", ())
+    project = await make_project()
+    await seed_urls(project, "/a", "/new")
+    a, new = "https://site.example/a", "https://site.example/new"
+    pages = {a: page_at("/a"), new: page_at("/new", None, "ConnectionError")}
+    fetch = page_fetcher(pages)
+
+    async def issues() -> dict:
+        async with async_session_maker() as db:
+            return {r["url"]: (r["issue"], r["http_status"]) for r in await service.url_statuses(db, project.id, 100)}
+
+    await jobs.run_page_signals(async_session_maker, fetch=fetch, now=NOW)
+    assert (await issues())[new] == (rules.UNKNOWN, None)  # one failure with nothing else on record
+
+    async with async_session_maker() as db:  # make /a due again
+        await db.execute(update(SitemapUrl).where(SitemapUrl.url == a).values(lastmod=datetime.now(timezone.utc) + timedelta(days=1)))
+        await db.commit()
+    pages[a] = page_at("/a", 500)
+    fetch.calls.clear()
+    await jobs.run_page_signals(async_session_maker, fetch=fetch, now=NOW + timedelta(days=1))
+    assert sorted(fetch.calls) == [a, new]
+    found = await issues()
+    assert found[a][0] != rules.FETCH_ERROR and found[a][1] == 200  # the last good result stands
+    assert found[new][0] == rules.FETCH_ERROR  # second failure in a row
+
+    await jobs.run_page_signals(async_session_maker, fetch=fetch, now=NOW + timedelta(days=2))
+    assert (await issues())[a] == (rules.FETCH_ERROR, 500)
+
+    pages[a], pages[new] = page_at("/a"), page_at("/new")
+    await jobs.run_page_signals(async_session_maker, fetch=fetch, now=NOW + timedelta(days=3))
+    assert {issue for issue, _ in (await issues()).values()}.isdisjoint({rules.FETCH_ERROR})
 
 
 # ---------------------------------------------------------------- url inspection and budget

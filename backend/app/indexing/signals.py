@@ -127,6 +127,15 @@ class FetchedPage:
     error: str | None = None
 
 
+def fetch_failed(http_status: int | None, error: str | None) -> bool:
+    return bool(error) or (http_status is not None and http_status != 200)
+
+
+def is_transient(page: FetchedPage) -> bool:
+    """A failure worth retrying at once: no answer at all, or a server-side status (including Cloudflare's 52x/530)."""
+    return page.http_status is None and bool(page.error) or (page.http_status or 0) >= 500
+
+
 _last_request_at: dict[str, float] = {}
 
 

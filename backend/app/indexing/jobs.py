@@ -1,6 +1,7 @@
 """Scheduled indexing jobs: sitemap_walk, page_signals, url_inspection. Each returns a detail dict for collector_runs."""
 import asyncio
 import logging
+import time
 import urllib.parse
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,9 @@ logger = logging.getLogger("helm.indexing")
 SITEMAP_LIST_URL = "https://searchconsole.googleapis.com/webmasters/v3/sites/{site}/sitemaps"
 MAX_SIGNALS_PER_RUN_PER_PROJECT = 300
 SIGNAL_REFRESH_DAYS = 30
+RETRY_DELAYS_SECONDS = (2, 5)
+# After this many URLs in a row have failed every attempt, the site is really down: stop spending time on retries.
+RETRY_GIVE_UP_AFTER = 5
 THIN_RENDER_FALLBACK_WORDS = 50  # a near-empty plain-HTTP page is probably JS-rendered
 
 
@@ -213,20 +217,32 @@ def build_signal(project_id, page: signals_mod.FetchedPage, crawler: Callable | 
     return row
 
 
+def fetch_with_retry(fetch: Callable, url: str, retry: bool = True) -> signals_mod.FetchedPage:
+    page = fetch(url)
+    for delay in RETRY_DELAYS_SECONDS if retry else ():
+        if not signals_mod.is_transient(page):
+            break
+        time.sleep(delay)
+        page = fetch(url)
+    return page
+
+
 async def _urls_needing_signals(db: AsyncSession, project: Project, now: datetime) -> list[str]:
     urls = await service.live_urls(db, project.id)
     latest = await service.latest_signals(db, project.id)
     stale_before = now - timedelta(days=SIGNAL_REFRESH_DAYS)
-    never, changed, stale = [], [], []
+    never, failed, changed, stale = [], [], [], []
     for u in urls:
         sig = latest.get(u.url)
         if sig is None:
             never.append(u.url)
+        elif signals_mod.fetch_failed(sig.http_status, sig.error):
+            failed.append(u.url)  # checked again on the next run, to confirm or clear it
         elif u.lastmod and u.lastmod > sig.fetched_at:
             changed.append(u.url)
         elif sig.fetched_at < stale_before:
             stale.append(u.url)
-    return (never + changed + stale)[:MAX_SIGNALS_PER_RUN_PER_PROJECT]
+    return (never + failed + changed + stale)[:MAX_SIGNALS_PER_RUN_PER_PROJECT]
 
 
 async def run_page_signals(
@@ -239,9 +255,10 @@ async def run_page_signals(
         try:
             async with session_factory() as db:
                 todo = await _urls_needing_signals(db, project, now)
-                fetched = failed = 0
+                fetched = failed = in_a_row = 0
                 for url in todo:
-                    page = await asyncio.to_thread(fetch, url)
+                    page = await asyncio.to_thread(fetch_with_retry, fetch, url, in_a_row < RETRY_GIVE_UP_AFTER)
+                    in_a_row = in_a_row + 1 if signals_mod.is_transient(page) else 0
                     row = build_signal(project.id, page)
                     db.add(row)
                     if row.error or (row.http_status or 0) >= 400:

@@ -175,7 +175,7 @@ def striking_drafts(stats: list[queries.QueryStat]) -> list[Draft]:
 
 
 async def _pages(db: AsyncSession, project_id: uuid.UUID) -> list[PageInfo]:
-    signals = await indexing_service.latest_signals(db, project_id)
+    signals = await indexing_service.confirmed_signals(db, project_id)
     return [
         PageInfo(url=url, title=sig.title, tokens=_tokens(sig.title))
         for url, sig in signals.items()
